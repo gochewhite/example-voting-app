@@ -1,0 +1,75 @@
+
+name: Vote Image Smoke Test
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  vote-image-test:
+    name: Build and smoke-test vote image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout PR code
+        uses: actions/checkout@v4
+
+      - name: Show Docker version
+        run: docker version
+
+      - name: Build vote application image
+        run: |
+          docker build \
+            -t vote-smoke-test:${{ github.sha }} \
+            ./vote
+
+      - name: Run HTTP smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          CONTAINER="vote-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          IMAGE="vote-smoke-test:${GITHUB_SHA}"
+          URL="http://127.0.0.1:18080/"
+
+          cleanup() {
+            STATUS=$?
+
+            if [ "$STATUS" -ne 0 ]; then
+              echo "Smoke test failed. Container logs:"
+              docker logs "$CONTAINER" 2>&1 || true
+            fi
+
+            docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+            exit "$STATUS"
+          }
+
+          trap cleanup EXIT
+
+          docker run -d \
+            --name "$CONTAINER" \
+            -p 127.0.0.1:18080:80 \
+            "$IMAGE"
+
+          echo "Waiting for vote application to become ready..."
+
+          for attempt in $(seq 1 30); do
+            HTTP_CODE=$(curl -sS \
+              -o /tmp/vote-response.html \
+              -w "%{http_code}" \
+              "$URL" 2>/dev/null || true)
+
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "SUCCESS: Vote application returned HTTP 200"
+              exit 0
+            fi
+
+            echo "Attempt $attempt/30: HTTP status: ${HTTP_CODE:-connection failed}"
+            sleep 2
+          done
+
+          echo "ERROR: Vote application did not return HTTP 200 within 60 seconds."
+          exit 1
