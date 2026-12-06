@@ -1,65 +1,85 @@
-# Example Voting App
+# Vote Application – Docker Image Smoke Test
 
-A simple distributed application running across multiple Docker containers.
+A small CI improvement to catch Docker image issues before they make it into the main branch.
 
-## Getting started
+## Why I built this
 
-Download [Docker Desktop](https://www.docker.com/products/docker-desktop) for Mac or Windows. [Docker Compose](https://docs.docker.com/compose) will be automatically installed. On Linux, make sure you have the latest version of [Compose](https://docs.docker.com/compose/install/).
+A Docker image building successfully doesn't always mean the application inside it will run properly. The container might fail during startup, or the application might not be ready to handle requests.
 
-This solution uses Python, Node.js, .NET, with Redis for messaging and Postgres for storage.
+For this assessment, I added a GitHub Actions workflow that goes one step further than building the image. It starts the actual Vote application container and checks that it can serve an HTTP request successfully.
 
-Run in this directory to build and run the app:
+## How it works
 
-```shell
-docker compose up
+The workflow lives in `.github/workflows/vote-image-smoke-test.yml` and runs automatically whenever a pull request is opened or updated.
+
+The job:
+
+1. Checks out the code submitted in the pull request.
+2. Builds the existing `vote/Dockerfile` using `./vote` as the build context.
+3. Starts a container from the image that was just built.
+4. Maps container port `80` to host port `18080`.
+5. Sends an HTTP GET request to the application's root endpoint (`/`).
+6. Retries the request while the application starts, allowing up to 60 seconds for it to become ready.
+7. Passes only when the application returns HTTP `200`.
+
+If the application fails to start or does not return the expected response, the job fails. Container logs are captured before the container is removed to make troubleshooting easier.
+
+## Running the test locally
+
+You can reproduce the same basic check from the root of the repository:
+
+```bash
+docker build -t vote-smoke-test ./vote
+
+docker run -d \
+  --name vote-smoke-test \
+  -p 127.0.0.1:18080:80 \
+  vote-smoke-test
+
+curl --retry 30 \
+  --retry-delay 2 \
+  --retry-connrefused \
+  --fail http://127.0.0.1:18080/
+
+docker logs vote-smoke-test
+
+docker rm -f vote-smoke-test
 ```
 
-The `vote` app will be running at [http://localhost:8080](http://localhost:8080), and the `results` will be at [http://localhost:8081](http://localhost:8081).
+A successful request should return HTTP 200.
 
-Alternately, if you want to run it on a [Docker Swarm](https://docs.docker.com/engine/swarm/), first make sure you have a swarm. If you don't, run:
+## A few implementation decisions
 
-```shell
-docker swarm init
-```
+I kept this as one focused GitHub Actions job rather than introducing a larger CI/CD pipeline.
 
-Once you have your swarm, in this directory run:
+- **Runner:** GitHub-hosted `ubuntu-24.04`.
+- **Trigger:** `pull_request`.
+- **Permissions:** `contents: read`.
+- **Build:** Uses the application's existing Dockerfile rather than introducing another one.
+- **Readiness:** Uses retries instead of assuming the application is ready immediately after `docker run`.
+- **Failure handling:** Prints container logs when the smoke test fails.
+- **Cleanup:** Removes the test container after execution.
 
-```shell
-docker stack deploy --compose-file docker-stack.yml vote
-```
+No deployment credentials, application secrets, image publishing or external infrastructure are required.
 
-## Run the app in Kubernetes
+## Scope and limitation
 
-The folder k8s-specifications contains the YAML specifications of the Voting App's services.
+This check is intentionally limited to the Vote application.
 
-Run the following command to create the deployments and services. Note it will create these resources in your current namespace (`default` if you haven't changed it.)
+It verifies that the container starts and serves its root page. It does not submit votes, test Redis connectivity or validate the complete multi-service voting application.
 
-```shell
-kubectl create -f k8s-specifications/
-```
+## Assessment details
 
-The `vote` web app is then available on port 31000 on each host of the cluster, the `result` web app is available on port 31001.
+| Item | Value |
+|---|---|
+| Repository | `gochewhite/example-voting-app` |
+| Assessment branch | `assessment-ci` |
+| Baseline commit | `63e9150ca17af4ed05880d4245e486481f73fcb4` |
+| Workflow | `.github/workflows/vote-image-smoke-test.yml` |
+| Runner | `ubuntu-24.04` |
+| Pull request | [Assessment CI #1](https://github.com/gochewhite/example-voting-app/pull/1) |
+## Result
 
-To remove them, run:
+The pull-request workflow completed successfully. The Vote image built, the container started, and the application returned HTTP 200 from its root endpoint.
 
-```shell
-kubectl delete -f k8s-specifications/
-```
-
-## Architecture
-
-![Architecture diagram](architecture.excalidraw.png)
-
-* A front-end web app in [Python](/vote) which lets you vote between two options
-* A [Redis](https://hub.docker.com/_/redis/) which collects new votes
-* A [.NET](/worker/) worker which consumes votes and stores them in…
-* A [Postgres](https://hub.docker.com/_/postgres/) database backed by a Docker volume
-* A [Node.js](/result) web app which shows the results of the voting in real time
-
-## Notes
-
-The voting application only accepts one vote per client browser. It does not register additional votes if a vote has already been submitted from a client.
-
-This isn't an example of a properly architected perfectly designed distributed app... it's just a simple
-example of the various types of pieces and languages you might see (queues, persistent data, etc), and how to
-deal with them in Docker at a basic level.
+The goal was simple: give anyone reviewing a change to the Vote application a quick, repeatable signal that the Docker image actually runs, not just that it builds.
