@@ -78,9 +78,6 @@ It verifies that the container starts and serves its root page. It does not subm
 | Workflow | `.github/workflows/vote-image-smoke-test.yml` |
 | Runner | `ubuntu-24.04` |
 | Pull request | [Assessment CI #1](https://github.com/gochewhite/example-voting-app/pull/1) |
-| Final tested commit | Record from successful Actions run |
-| Docker version | Record from Actions logs |
-
 ## Result
 
 The pull-request workflow completed successfully. The Vote image built, the container started, and the application returned HTTP 200 from its root endpoint.
